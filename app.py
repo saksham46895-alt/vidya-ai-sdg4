@@ -163,3 +163,5 @@ if st.session_state.study_content:
             ans = client.models.generate_content(model="gemini-2.5-flash", contents=f"Help a {grade_level} student in {language} using:\n{st.session_state.study_content}\nQuestion: {q}").text
             st.session_state.chat_history.append({"role": "assistant", "content": ans})
             st.chat_message("assistant").markdown(ans)
+    api_key = st.secrets.get("GEMINI_API_KEY") or st.text_input("🔑 Gemini API Key", type="password")
+

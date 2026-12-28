@@ -3,9 +3,8 @@ import fitz
 import json
 import io
 from gtts import gTTS
-from pydantic import BaseModel, Field
-from google import genai
-from google.genai import types
+from pydantic import BaseModel
+from openai import OpenAI
 
 st.set_page_config(page_title="VidyaAI - SDG 4 Education Suite", page_icon="🎓", layout="wide")
 
@@ -61,7 +60,7 @@ def generate_audio(text, lang_code="en"):
 
 with st.sidebar:
     st.title("🎓 VidyaAI (SDG 4)")
-    api_key = st.text_input("🔑 Gemini API Key", type="password")
+    api_key = st.secrets["GITHUB_TOKEN"] if "GITHUB_TOKEN" in st.secrets else st.text_input("🔑 GitHub Token", type="password")
     st.divider()
     grade_level = st.selectbox("Class Level", list(SYLLABUS.keys()))
     subject = st.selectbox("Subject", SYLLABUS[grade_level]["Subjects"])
@@ -75,10 +74,16 @@ with st.sidebar:
 
 st.title("🌍 SDG 4: AI Adaptive Learning & Syllabus Platform")
 if not api_key:
-    st.warning("👈 Enter your Gemini API Key in the sidebar to begin.")
+    st.warning("👈 Enter your GitHub Token in the sidebar to begin.")
     st.stop()
 
-client = genai.Client(api_key=api_key)
+client = OpenAI(base_url="https://azure.com", api_key=api_key)
+MODEL = "gpt-4o-mini"
+
+def ask_ai(prompt):
+    res = client.chat.completions.create(model=MODEL, messages=[{"role": "user", "content": prompt}])
+    return res.choices[0].message.content
+
 mode = st.radio("Study Mode:", ["📚 Class Syllabus & Topics", "📄 Upload PDF Notes"], horizontal=True)
 
 if mode == "📚 Class Syllabus & Topics":
@@ -89,7 +94,7 @@ if mode == "📚 Class Syllabus & Topics":
     if st.button("🚀 Load Lesson", type="primary") and topic:
         with st.spinner("Generating NCERT-aligned lesson..."):
             prompt = f"Create a structured lesson for {grade_level}, Subject: {subject}, Topic: {topic}, Difficulty: {difficulty}, Language: {language}. Include Core Concepts, Real-world Analogy, Key Formulas/Rules, and 2 Solved Examples."
-            st.session_state.study_content = client.models.generate_content(model="gemini-2.5-flash", contents=prompt).text
+            st.session_state.study_content = ask_ai(prompt)
             st.session_state.quiz_data = None
             st.session_state.flashcards = None
             st.session_state.chat_history = []
@@ -108,8 +113,7 @@ if st.session_state.study_content:
         if st.button("🔊 Listen to Audio"):
             st.audio(generate_audio(st.session_state.study_content, lang_map[language]), format="audio/mp3")
         if mode == "📄 Upload PDF Notes" and st.button("✨ Summarize PDF"):
-            res = client.models.generate_content(model="gemini-2.5-flash", contents=f"Summarize for {grade_level} at {difficulty} level in {language}:\n{st.session_state.study_content}")
-            st.markdown(res.text)
+            st.markdown(ask_ai(f"Summarize for {grade_level} at {difficulty} level in {language}:\n{st.session_state.study_content}"))
         else:
             st.markdown(st.session_state.study_content)
 
@@ -117,12 +121,12 @@ if st.session_state.study_content:
         num_q = st.slider("Questions", 3, 10, 5)
         if st.button("🎲 Generate Quiz"):
             with st.spinner("Creating quiz..."):
-                res = client.models.generate_content(
-                    model="gemini-2.5-flash",
-                    contents=f"Generate {num_q} {difficulty} MCQs in {language} for {grade_level} from:\n{st.session_state.study_content}",
-                    config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=QuizList)
+                res = client.beta.chat.completions.parse(
+                    model=MODEL,
+                    messages=[{"role": "user", "content": f"Generate {num_q} {difficulty} MCQs in {language} for {grade_level} from:\n{st.session_state.study_content}"}],
+                    response_format=QuizList
                 )
-                st.session_state.quiz_data = json.loads(res.text)["questions"]
+                st.session_state.quiz_data = json.loads(res.choices[0].message.content)["questions"]
         if st.session_state.quiz_data:
             with st.form("quiz"):
                 ans = {i: st.radio(f"Q{i+1}. {q['question']}", q["options"], key=f"q_{i}") for i, q in enumerate(st.session_state.quiz_data)}
@@ -140,12 +144,12 @@ if st.session_state.study_content:
 
     with t3:
         if st.button("🃏 Generate 6 Flashcards"):
-            res = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=f"Create 6 flashcards in {language} for {grade_level} from:\n{st.session_state.study_content}",
-                config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=FlashcardDeck)
+            res = client.beta.chat.completions.parse(
+                model=MODEL,
+                messages=[{"role": "user", "content": f"Create 6 flashcards in {language} for {grade_level} from:\n{st.session_state.study_content}"}],
+                response_format=FlashcardDeck
             )
-            st.session_state.flashcards = json.loads(res.text)["cards"]
+            st.session_state.flashcards = json.loads(res.choices[0].message.content)["cards"]
         if st.session_state.flashcards:
             cols = st.columns(2)
             for i, c in enumerate(st.session_state.flashcards):
@@ -160,8 +164,6 @@ if st.session_state.study_content:
         if q := st.chat_input("Ask a doubt..."):
             st.session_state.chat_history.append({"role": "user", "content": q})
             st.chat_message("user").markdown(q)
-            ans = client.models.generate_content(model="gemini-2.5-flash", contents=f"Help a {grade_level} student in {language} using:\n{st.session_state.study_content}\nQuestion: {q}").text
+            ans = ask_ai(f"Help a {grade_level} student in {language} using:\n{st.session_state.study_content}\nQuestion: {q}")
             st.session_state.chat_history.append({"role": "assistant", "content": ans})
             st.chat_message("assistant").markdown(ans)
-    api_key = st.secrets.get("GEMINI_API_KEY") or st.text_input("🔑 Gemini API Key", type="password")
-
